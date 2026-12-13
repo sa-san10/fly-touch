@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
+    <meta
+      name="description"
+      content="歩き回るハエを指でそっと押さえると、ビビビビ……。指を離すと逃げていく、ちょっとゾワッとするブラウザゲーム。"
+    />
+    <title>そこに、ハエ。</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        touch-action: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      body {
+        margin: 0;
+        color: #22241f;
+        background: #d9d9d0;
+        font: 600 12px system-ui;
+        overflow: hidden;
+      }
+      main {
+        position: relative;
+        height: 100vh;
+        height: 100dvh;
+        max-width: 720px;
+        margin: auto;
+        overflow: hidden;
+        background: radial-gradient(
+          ellipse at 30% 22%,
+          #fffef6,
+          #f2f0e6 74%,
+          #dfddd2
+        );
+        box-shadow: 0 0 50px #1112;
+      }
+      canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      header,
+      footer,
+      aside {
+        position: absolute;
+        left: 6%;
+        right: 6%;
+        pointer-events: none;
+      }
+      header {
+        top: 4%;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-top: 2px solid;
+        padding-top: 13px;
+      }
+      small,
+      output {
+        font: bold 10px monospace;
+        letter-spacing: 0.12em;
+      }
+      small {
+        color: #bb391d;
+      }
+      h1 {
+        font-size: clamp(23px, 6vw, 37px);
+        font-weight: 950;
+        margin: 0;
+        letter-spacing: -0.065em;
+      }
+      header div + div {
+        text-align: right;
+      }
+      strong {
+        display: block;
+        font: 900 34px/1 Arial;
+        letter-spacing: -0.06em;
+      }
+      footer {
+        bottom: 4%;
+        border-top: 1px solid #353630;
+        padding-top: 13px;
+      }
+      section,
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+      }
+      button {
+        pointer-events: auto;
+        border: 1px solid #23251f77;
+        background: transparent;
+        font: inherit;
+        color: inherit;
+        padding: 11px 12px;
+        border-radius: 30px;
+        cursor: pointer;
+      }
+      button.on {
+        color: white;
+        background: #262721;
+      }
+      button:active {
+        transform: scale(0.91);
+      }
+      aside {
+        bottom: calc(4% + 99px);
+        text-align: center;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: #78776e;
+      }
+      #label {
+        font-size: 11px;
+        margin-top: 12px;
+        font-weight: 500;
+        display: flex;
+        justify-content: space-between;
+      }
+      #state {
+        font: bold 11px monospace;
+        color: #bc3719;
+      }
+      @media (max-width: 365px) {
+        button {
+          padding: 10px 8px;
+        }
+      }
+      @media (max-height: 470px) {
+        header {
+          top: 2%;
+          padding-top: 3px;
+        }
+        footer {
+          bottom: 2%;
+          padding-top: 3px;
+        }
+        aside {
+          display: none;
+        }
+        h1 {
+          font-size: 18px;
+        }
+        button {
+          padding: 6px 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <canvas aria-label="ハエを指またはマウスで押さえてください"></canvas>
+      <header>
+        <div>
+          <small>03 / MUSCA DOMESTICA</small>
+          <h1>そこに、ハエ。</h1>
+        </div>
+        <div><output>捕獲回数</output><strong>000</strong></div>
+      </header>
+      <aside>指の腹で、そっと押さえる。</aside>
+      <footer>
+        <section>
+          <nav>
+            <button class="on">１匹</button><button>３匹</button
+            ><button>７匹</button>
+          </nav>
+          <nav>
+            <button id="h" class="on">振動</button
+            ><button id="s" class="on">羽音</button>
+          </nav>
+        </section>
+        <div id="label"><span id="mode"></span><span id="state"></span></div>
+      </footer>
+    </main>
+    <script>
+      const $ = (q) => document.querySelector(q),
+        c = $("canvas"),
+        g = c.getContext("2d"),
+        rand = (a, b) => a + Math.random() * (b - a),
+        tau = Math.PI * 2,
+        Hz = 161;
+      let W,
+        H,
+        flies = [],
+        caught = 0,
+        hold = null,
+        ac,
+        vol,
+        timer,
+        until = 0,
+        hum = true,
+        haptic = true,
+        base = navigator.vibrate ? "端末標準" : "非対応",
+        prev = 0;
+      function status() {
+        $("#mode").textContent =
+          "振動 " +
+          (haptic ? base : "OFF") +
+          "　羽音 " +
+          (hum ? "161 Hz" : "OFF");
+        $("#state").textContent = hold ? "● HOLD" : "○ FREE";
+        $("aside").textContent = hold
+          ? "ビビビビビ……"
+          : caught
+            ? ""
+            : "指の腹で、そっと押さえる。";
+      }
+      function sound() {
+        if (ac) {
+          if (ac.state === "suspended") ac.resume();
+          return;
+        }
+        try {
+          ac = new AudioContext();
+          vol = ac.createGain();
+          vol.gain.value = 0;
+          vol.connect(ac.destination);
+          let o = ac.createOscillator();
+          o.frequency.value = Hz;
+          o.setPeriodicWave(
+            ac.createPeriodicWave(
+              new Float32Array(12),
+              new Float32Array([
+                0, 0.86, 0.67, 0.36, 0.24, 0.19, 0.11, 0.07, 0.05, 0.03, 0.04,
+                0.02,
+              ]),
+            ),
+          );
+          o.connect(vol);
+          o.start();
+          let buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate),
+            v = buf.getChannelData(0);
+          for (let i = 0; i < v.length; i++) v[i] = rand(-0.12, 0.12);
+          let noise = ac.createBufferSource(),
+            f = ac.createBiquadFilter();
+          noise.buffer = buf;
+          noise.loop = true;
+          f.type = "bandpass";
+          f.frequency.value = 2100;
+          noise.connect(f).connect(vol);
+          noise.start();
+        } catch {
+          hum = false;
+          $("#s").className = "";
+          status();
+        }
+      }
+      function motor(ms) {
+        if (!haptic && ms) return;
+        try {
+          if (navigator.vibrate) {
+            if (!navigator.vibrate(ms) && ms) base = "ブラウザで制限";
+            else if (ms) base = "端末標準";
+          }
+        } catch {
+          base = "非対応";
+        }
+      }
+      function burst() {
+        if (!hold) return;
+        let cycles = Math.floor(rand(11, 38)),
+          ms = Math.round((1000 * cycles) / Hz),
+          p = rand(0.46, 0.94);
+        until = performance.now() + ms;
+        motor(ms);
+        status();
+        if (vol && hum) {
+          let t = ac.currentTime,
+            a = vol.gain;
+          a.cancelScheduledValues(t);
+          a.setValueAtTime(0.001, t);
+          a.linearRampToValueAtTime(0.17 * p, t + 0.008);
+          a.linearRampToValueAtTime(0.13 * p, t + ms * 0.00062);
+          a.linearRampToValueAtTime(0, t + ms * 0.001);
+        }
+        timer = setTimeout(
+          burst,
+          ms + rand(24, Math.random() < 0.22 ? 215 : 65),
+        );
+      }
+      function silence() {
+        clearTimeout(timer);
+        until = 0;
+        motor(0);
+        if (vol) {
+          let t = ac.currentTime;
+          vol.gain.cancelScheduledValues(t);
+          vol.gain.setTargetAtTime(0, t, 0.003);
+        }
+      }
+      function release(e) {
+        if (!hold || (e && e.pointerId !== hold.id)) return;
+        let b = hold.b;
+        hold = null;
+        silence();
+        b.a += rand(-2, 2);
+        b.run = 0.46;
+        b.pause = 0;
+        b.speed = 490;
+        status();
+      }
+      function place(b) {
+        b.x = rand(40, W - 40);
+        b.y = rand(H * 0.25, H * 0.68);
+      }
+      function resize() {
+        release();
+        let d = Math.min(3, devicePixelRatio);
+        W = c.clientWidth;
+        H = c.clientHeight;
+        c.width = W * d;
+        c.height = H * d;
+        g.setTransform(d, 0, 0, d, 0, 0);
+        flies.forEach(place);
+      }
+      function fill(n) {
+        release();
+        flies = Array.from({ length: n }, (_, i) => {
+          let b = {
+            a: rand(-3, 3),
+            pause: rand(0.2, 0.95),
+            speed: 0,
+            run: 0,
+            t: rand(0, 20),
+            scale: rand(0.92, 1.1),
+          };
+          place(b);
+          if (!i) {
+            b.x = W * 0.5;
+            b.y = H * 0.45;
+            b.a = 0.44;
+          }
+          return b;
+        });
+      }
+      onresize = resize;
+      resize();
+      fill(1);
+      status();
+      document.querySelectorAll("nav:first-child button").forEach(
+        (b, i) =>
+          (b.onclick = () => {
+            document.querySelector("nav:first-child .on").className = "";
+            b.className = "on";
+            fill([1, 3, 7][i]);
+          }),
+      );
+      $("#h").onclick = function () {
+        haptic = !haptic;
+        this.classList.toggle("on", haptic);
+        if (!haptic) motor(0);
+        else motor(100);
+        status();
+      };
+      $("#s").onclick = function () {
+        hum = !hum;
+        this.classList.toggle("on", hum);
+        if (hum) sound();
+        else if (vol) {
+          vol.gain.cancelScheduledValues(ac.currentTime);
+          vol.gain.value = 0;
+        }
+        status();
+      };
+      function point(e) {
+        let r = c.getBoundingClientRect();
+        return [e.clientX - r.left, e.clientY - r.top];
+      }
+      function attempt(e) {
+        if (hold) return;
+        let [x, y] = point(e),
+          best = 36,
+          b;
+        for (let f of flies) {
+          let d = Math.hypot(f.x - x, f.y - y);
+          if (d < best) {
+            best = d;
+            b = f;
+          }
+        }
+        if (!b) return;
+        hold = { b, id: e.pointerId };
+        $("strong").textContent = String(++caught).padStart(3, "0");
+        b.run = 0;
+        burst();
+      }
+      const fingers = new Set();
+      c.onpointerdown = (e) => {
+        e.preventDefault();
+        c.setPointerCapture(e.pointerId);
+        fingers.add(e.pointerId);
+        if (hum) sound();
+        attempt(e);
+      };
+      c.onpointermove = (e) => {
+        if (!fingers.has(e.pointerId)) return;
+        if (hold && hold.id === e.pointerId) {
+          let [x, y] = point(e);
+          if (Math.hypot(hold.b.x - x, hold.b.y - y) > 42) release(e);
+        } else attempt(e);
+      };
+      c.onpointercancel =
+        c.onpointerup =
+        c.onlostpointercapture =
+          (e) => {
+            fingers.delete(e.pointerId);
+            release(e);
+          };
+      c.oncontextmenu = (e) => e.preventDefault();
+      onblur = () => {
+        fingers.clear();
+        release();
+      };
+      document.onvisibilitychange = () => {
+        if (document.hidden) onblur();
+      };
+      function line(pts, col, w) {
+        g.beginPath();
+        g.moveTo(pts[0], pts[1]);
+        for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+        g.lineWidth = w;
+        g.strokeStyle = col;
+        g.stroke();
+      }
+      function oval(x, y, rx, ry, col, a = 0) {
+        g.beginPath();
+        g.ellipse(x, y, rx, ry, a, 0, tau);
+        g.fillStyle = col;
+        g.fill();
+      }
+      function shell(x, y, r, colors) {
+        let grad = g.createRadialGradient(
+          x - r * 0.39,
+          y - r * 0.46,
+          0,
+          x,
+          y,
+          r,
+        );
+        colors.forEach((z, i) => grad.addColorStop(i / (colors.length - 1), z));
+        return grad;
+      }
+      function wing(side, angle, alpha) {
+        g.save();
+        g.scale(side, 1);
+        g.translate(6, -4);
+        g.rotate(-angle);
+        g.globalAlpha = alpha;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.bezierCurveTo(9, 3, 14, 26, 9, 35);
+        g.bezierCurveTo(3, 41, -3, 31, -3, 19);
+        g.closePath();
+        let gr = g.createLinearGradient(-3, 0, 12, 0);
+        [
+          "#b0c0b99d",
+          "#f2f8fdad",
+          "#aaa79488",
+          "#e7eed99e",
+          "#abb6c1bd",
+        ].forEach((v, i) => gr.addColorStop(i * 0.25, v));
+        g.fillStyle = gr;
+        g.fill();
+        g.strokeStyle = "#302a20aa";
+        g.lineWidth = 0.8;
+        g.stroke();
+        g.clip();
+        for (let l of [
+          [0, 0, 7, 16, 9, 36],
+          [0, 0, 4, 19, 6, 29, 9, 31],
+          [0, 0, 1, 15, 1, 24, 3, 36],
+          [1, 24, -3, 26],
+          [4, 19, 8, 18],
+          [1, 15, 4, 14],
+          [6, 29, 3, 31],
+          [7, 16, 11, 15],
+        ])
+          line(l, "#34291db0", 0.52);
+        g.restore();
+      }
+      function render(b, t) {
+        let pinned = hold?.b === b,
+          buzz = pinned && t < until,
+          air = b.speed > 200 && b.run > 0 && !pinned;
+        g.save();
+        g.translate(b.x, b.y);
+        let size = b.scale * Math.min(0.84, Math.max(0.58, W / 590));
+        g.scale(size, size);
+        if (pinned) {
+          g.strokeStyle = "#bf492155";
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.arc(0, 0, 61 + (buzz ? 4 * Math.sin(t * 0.1) : 0), 0, tau);
+          g.stroke();
+        }
+        g.save();
+        g.translate(2, air ? 16 : 4);
+        g.rotate(b.a);
+        g.filter = "none";
+        oval(
+          0,
+          4,
+          14,
+          24,
+          shell(0, 4, 23, ["#261e1566", "#312e231e", "#312e2300"]),
+        );
+        g.restore();
+        if (buzz) g.translate(rand(-1.6, 1.6), rand(-1.6, 1.6));
+        g.rotate(b.a);
+        for (let d of [-1, 1])
+          for (let j = 0; j < 3; j++) {
+            let v = Math.sin(b.t + (j + (d < 0 ? 1 : 0)) * Math.PI),
+              walk = b.run > 0 || buzz;
+            let x = [17, 24, 18][j] + (walk ? v * 3 : 0),
+              y = [-22, 1, 25][j] + (walk ? 5 * v : 0),
+              k = [-13, -5, 13][j],
+              m = [12, 14, 15][j];
+            if (!walk && j === 0 && b.pause > 0.23) {
+              x = 1.5 + Math.abs(v) * 4;
+              y = -22 + v * 3;
+            }
+            if (pinned) {
+              x += rand(-3, 3);
+              y += rand(-4, 4);
+            }
+            line([4 * d, 5 * j - 7, m * d, k], "#211e1b", 2.3);
+            line(
+              [m * d, k, x * d, y, (x + 2) * d, y + j * 4 - 4],
+              "#211c18",
+              1.25,
+            );
+            line([m * d, k, (m + 2) * d, k + 1.5], "#2c271e", 0.72);
+            oval((x + 2) * d, y + j * 4 - 4, 1, 1.3, "#171412");
+          }
+        oval(
+          0,
+          12,
+          8.5,
+          13,
+          shell(0, 12, 12, ["#b6b8a8", "#6e725c", "#242322", "#0a090c"]),
+        );
+        for (let i = 0; i < 4; i++) {
+          let y = 8 + i * 4,
+            x = 8 - i * 0.65;
+          line([-x, y - 2, 0, y, x, y - 2], "#171617", 1.8);
+        }
+        line([0, 6, 0, 23], "#161714", 2.6);
+        oval(
+          0,
+          -3,
+          9.8,
+          11.6,
+          shell(0, -3, 11, ["#c8c9ba", "#828a83", "#404648", "#151419"]),
+        );
+        for (let x of [-6, -2, 2, 6])
+          line([x * 0.76, -12, x, -6, x * 0.8, 3], "#161719db", 2.05);
+        for (let j = 0; j < 24; j++) {
+          let a = (j * tau) / 24,
+            x = Math.cos(a),
+            y = Math.sin(a);
+          line([8 * x, 10 * y - 3, 12 * x, 14 * y - 2], "#1f1713", 0.55);
+        }
+        oval(0, -16, 9, 6, "#201f1d");
+        for (let d of [-1, 1]) {
+          oval(
+            d * 5.5,
+            -16.5,
+            4.7,
+            6.1,
+            shell(d * 5.5, -16.5, 6, [
+              "#de8860",
+              "#9a361f",
+              "#5d150e",
+              "#201414",
+            ]),
+            -0.3 * d,
+          );
+          for (let i = 0; i < 13; i++)
+            oval(
+              d * 5.5 + Math.sin(i * 4) * 3,
+              -16.5 + Math.cos(i * 2) * 3,
+              0.45,
+              0.45,
+              "#270e0b88",
+            );
+          line([d, -20, d * 2, -23, d * 5, -25], "#241b17", 0.95);
+          if (buzz || air) {
+            for (let j = 0; j < 7; j++)
+              wing(d, 0.27 + 0.19 * j + rand(-0.14, 0.14), 0.2);
+          } else wing(d, 0.09 + 0.024 * Math.sin(t * 0.008 + b.x), 0.87);
+        }
+        g.restore();
+      }
+      function draw(t) {
+        let dt = Math.min(0.04, (t - prev) * 0.001);
+        prev = t;
+        g.clearRect(0, 0, W, H);
+        for (let b of flies) {
+          let active = hold?.b === b;
+          b.t += dt * (active ? 87 : b.run > 0 ? 43 : 19);
+          if (!active) {
+            if (b.pause > 0) b.pause -= dt;
+            else if (b.run <= 0) {
+              b.a += rand(-1.9, 1.9);
+              b.run = rand(0.18, 0.84);
+              b.speed = rand(53, 153);
+            } else {
+              b.run -= dt;
+              b.a += rand(-0.09, 0.09);
+              b.x += Math.sin(b.a) * b.speed * dt;
+              b.y -= Math.cos(b.a) * b.speed * dt;
+              let top = Math.min(108, H * 0.23),
+                bottom = H - Math.min(137, H * 0.25);
+              if (b.x < 26 || b.x > W - 26 || b.y < top || b.y > bottom) {
+                b.a =
+                  Math.atan2(W / 2 - b.x, b.y - H * 0.46) + rand(-0.45, 0.45);
+                b.x = Math.max(26, Math.min(W - 26, b.x));
+                b.y = Math.max(top, Math.min(bottom, b.y));
+              }
+              if (b.run <= 0) b.pause = rand(0.16, 1.55);
+            }
+          }
+          render(b, t);
+        }
+        requestAnimationFrame(draw);
+      }
+      requestAnimationFrame(draw);
+    </script>
+  </body>
+</html>
